@@ -168,3 +168,7 @@ ul.refs li { padding: 8px 0; border-bottom: 1px solid var(--rule); }
 
 footer { border-top: 1px solid var(--rule); margin-top: 40px; padding: 28px; text-align: center; font: 13.5px/1.6 var(--sans); color: var(--ink-3); }
 footer p { margin: 4px 0; }
+
+.jump { font: 500 15px var(--sans); color: var(--ink-2); margin: 0; }
+.jump a { font-weight: 600; text-decoration: none; border-bottom: 1px solid currentColor; }
+.jump + .stats { margin-top: 18px; }

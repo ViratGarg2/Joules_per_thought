@@ -31,7 +31,7 @@
 <aside class="toc" id="toc">
   <p class="toc-title">Contents</p>
   <ol>
-    <li><a href="#tldr">In one line</a></li>
+    <li><a href="#tldr">Highlights</a></li>
     <li><a href="#problem">The problem</a></li>
     <li><a href="#method">How we measure</a></li>
     <li class="toc-group">Results</li>
@@ -53,7 +53,7 @@
 <main>
 
 <section id="tldr">
-  <p class="lede">We measured the GPU energy of every part of a reasoning model at every point of a growing answer. <strong>Reasoning energy is mostly the <em>number</em> of tokens</strong>, but each later token costs more because attention re-reads a growing KV cache. A 16k-token cap keeps accuracy on hard problems, and two software fixes cut a 32k-token answer's energy by 39% with identical outputs.</p>
+  <p class="jump">Short on time? <a href="#takeaways">Jump to the key takeaways &darr;</a></p>
 
   <div class="stats">
     <div class="stat"><span class="num">~6&times;</span><span class="lbl">energy for thinking on vs off, almost all from extra tokens</span></div>
