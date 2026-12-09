@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joules per Thought: where a reasoning LLM's energy goes</title>
+<meta name="description" content="Component-level GPU energy of reasoning LLMs (Qwen3-8B, Nemotron-Nano-9B-v2) across answers up to 32k tokens.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <p class="kicker">Programming AI Accelerators &middot; Course Project 2026</p>
+    <h1>Joules per Thought</h1>
+    <p class="subtitle">Where a reasoning LLM's energy goes, component by component, as its answer grows to 32,000 tokens</p>
+    <p class="authors">Aaditya Bhatia &middot; Virat Garg &middot; Nidhish Jain</p>
+    <nav class="links">
+      <a class="btn" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing">Slides (PDF)</a>
+      <a class="btn" href="https://drive.google.com/file/d/1WsoDkpxt9VzLdfynOpnOAg0PkJe0U79D/view?usp=sharing">Video</a>
+      <a class="btn" href="https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project">Code</a>
+    </nav>
+  </div>
+</header>
+
+<div class="layout">
+
+<aside class="toc" id="toc">
+  <p class="toc-title">Contents</p>
+  <ol>
+    <li><a href="#tldr">In one line</a></li>
+    <li><a href="#problem">The problem</a></li>
+    <li><a href="#method">How we measure</a></li>
+    <li class="toc-group">Results</li>
+    <li><a href="#r1">1 &middot; Thinking on vs off</a></li>
+    <li><a href="#r2">2 &middot; Where the energy goes</a></li>
+    <li><a href="#r3">3 &middot; Replay vs live</a></li>
+    <li><a href="#r4">4 &middot; Software fixes</a></li>
+    <li><a href="#r5">5 &middot; Wrong answers</a></li>
+    <li><a href="#r6">6 &middot; Cutting thinking short</a></li>
+    <li><a href="#r7">7 &middot; Stopping rules</a></li>
+    <li><a href="#r8">8 &middot; One-pass decisions</a></li>
+    <li class="toc-group">Wrap-up</li>
+    <li><a href="#takeaways">Key takeaways</a></li>
+    <li><a href="#limits">Limitations</a></li>
+    <li><a href="#refs">References</a></li>
+  </ol>
+</aside>
+
+<main>
+
+<section id="tldr">
+  <p class="lede">We measured the GPU energy of every part of a reasoning model at every point of a growing answer. <strong>Reasoning energy is mostly the <em>number</em> of tokens</strong>, but each later token costs more because attention re-reads a growing KV cache. A 16k-token cap keeps accuracy on hard problems, and two software fixes cut a 32k-token answer's energy by 39% with identical outputs.</p>
+
+  <div class="stats">
+    <div class="stat"><span class="num">~6&times;</span><span class="lbl">energy for thinking on vs off, almost all from extra tokens</span></div>
+    <div class="stat"><span class="num">25&rarr;67%</span><span class="lbl">attention's share of a decode step, 256 &rarr; 32k tokens</span></div>
+    <div class="stat"><span class="num">16k</span><span class="lbl">thinking tokens: AIME accuracy stops improving here</span></div>
+    <div class="stat"><span class="num">&minus;39%</span><span class="lbl">energy for a 32k answer from in-place KV cache + CUDA graphs</span></div>
+  </div>
+</section>
+
+<section id="problem">
+  <h2>The problem</h2>
+  <p>Reasoning models such as <strong>Qwen3</strong> "think" before they answer. On a hard math problem Qwen3-8B writes about 15,000 hidden tokens on average, and sometimes more than 30,000. Reasoning is known to cost several times more than a direct answer, but existing measurements treat the model as a <strong>black box</strong> and report only whole-model energy.</p>
+  <blockquote>How is a reasoning model's decoding energy split between its components (attention, MLP, norms, output head), and how does the split change as the answer grows from a few hundred to 32,000 tokens?</blockquote>
+  <p>There is a reason to expect the split to change. Each generated token is one <strong>decode step</strong>. Every step reads all ~16 GB of model weights, which costs the same every time. It also reads the <strong>KV cache</strong>, the stored keys and values of every earlier token, which grows by one token per step and reaches 4.8 GB at 32k tokens. At batch size 1 decoding is memory-bound, so energy follows bytes read. Later tokens should cost more, and the extra should land on <strong>attention</strong>, the only component that reads the cache.</p>
+  <div class="questions">
+    <div><span>Q1</span><p>Is reasoning expensive because of <strong>more tokens</strong>, or because <strong>each token costs more</strong>?</p></div>
+    <div><span>Q2</span><p>Do <strong>wrong</strong> answers burn more energy per token than correct ones?</p></div>
+    <div><span>Q3</span><p>How much energy does <strong>cutting thinking short</strong> save, and at what accuracy cost?</p></div>
+    <div><span>Q4</span><p>How much of the cost is removable <strong>software overhead</strong>, and can energy decide <strong>when to stop</strong>?</p></div>
+  </div>
+</section>
+
+<section id="method">
+  <h2>How we measure</h2>
+  <p>A single attention call takes 0.15&ndash;0.7 ms, but the GPU's energy counter updates only about every 100 ms. So we use <strong>CLEAR's replay method</strong>: rebuild a real KV cache at context length <i>L</i>, capture the exact input of each component, run that component <i>N</i> times between two energy-counter reads, and divide by <i>N</i>. We check the result against <strong>live decoding</strong>, where the same answer is fed token by token as in real generation and energy is read every 512 tokens.</p>
+  <ol class="flow">
+    <li><b>Saved answer</b><span>a real reasoning trace</span></li>
+    <li><b>Rebuild KV cache</b><span>for its first <i>L</i> tokens</span></li>
+    <li><b>Capture inputs</b><span>decode token <i>L</i>+1 with hooks</span></li>
+    <li><b>Replay &times; N</b><span>between synced NVML reads</span></li>
+    <li><b>Validate</b><span>parts &asymp; full step, replay &asymp; live</span></li>
+  </ol>
+  <div class="setup">
+    <div><b>Models</b>Qwen3-8B (thinking on/off), Nemotron-Nano-9B-v2, Laya (decision model)</div>
+    <div><b>Data</b>MATH-500 (fixed 200-problem subset, 40 per level); AIME 2024+2025 (60 problems &times; 2 samples)</div>
+    <div><b>GPUs</b>NVIDIA RTX PRO 5000 Blackwell and RTX 6000 Ada (48 GB, 300 W)</div>
+    <div><b>Stack</b>BF16, batch size 1, Hugging Face <code>transformers</code></div>
+  </div>
+</section>
+
+<section id="r1" class="result">
+  <p class="rnum">Result 1</p>
+  <h2>Thinking costs ~6&times;, and it is mostly more tokens</h2>
+  <p class="ran"><b>What we ran.</b> Qwen3-8B with thinking on and off, whole-model energy per answer, on 200 MATH problems and 120 AIME answers (RTX 6000 Ada), with the energy counter read every 512 generated tokens.</p>
+  <figure><img src="figures/fig0_tokens_vs_energy.png" alt="Energy per answer vs tokens, and per-token energy across an answer"></figure>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Dataset</th><th>Accuracy (off &rarr; on)</th><th>Tokens / answer</th><th>Energy / answer</th></tr></thead>
+    <tbody>
+      <tr><td>MATH-200</td><td>90.0% &rarr; <b>98.5%</b></td><td>896 &rarr; 4,719 (5.3&times;)</td><td>6.2 &rarr; 35.8 kJ (<b>5.7&times;</b>)</td></tr>
+      <tr><td>AIME 24+25</td><td>25.0% &rarr; <b>67.5%</b></td><td>3,012 &rarr; 16,388 (5.4&times;)</td><td>20.9 &rarr; 128.7 kJ (<b>6.2&times;</b>)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="obs"><b>Key observation.</b> The energy ratio is only slightly above the token ratio. Per-token cost still is not constant: each token re-reads a larger KV cache, so the median cost rises from <b>6.7 J to 9.4 J</b> across an answer.</p>
+
+  <div class="widget" id="costWidget">
+    <div class="widget-head">
+      <h3>Try it: what does a <span id="cwT">16,384</span>-token answer cost?</h3>
+      <p>Measured cost model on the RTX PRO 5000: <i>c(L) = a + b&middot;L</i> J per token, so a <i>T</i>-token answer costs <i>aT + bT&sup2;/2</i>.</p>
+    </div>
+    <div class="controls">
+      <label>Answer length <input type="range" id="cwSlider" min="512" max="32768" step="512" value="16384"></label>
+      <div class="seg" role="radiogroup" aria-label="KV cache">
+        <button class="on" data-cache="dyn" aria-pressed="true">HF default cache</button>
+        <button data-cache="inp" aria-pressed="false">In-place cache</button>
+      </div>
+    </div>
+    <div class="widget-body">
+      <svg id="cwChart" viewBox="0 0 560 260" role="img" aria-label="Per-token energy versus context length"></svg>
+      <dl class="readout">
+        <div><dt>Energy / answer</dt><dd id="cwE">&ndash;</dd></div>
+        <div><dt>Avg J / token</dt><dd id="cwAvg">&ndash;</dd></div>
+        <div><dt>Last token vs first</dt><dd id="cwRatio">&ndash;</dd></div>
+        <div><dt>Share in 2nd half</dt><dd id="cwHalf">&ndash;</dd></div>
+      </dl>
+    </div>
+    <p class="note">Fits on 224 live-decode windows: HF default cache a = 4.685, b = 1.08&times;10<sup>&minus;4</sup>; in-place cache a = 4.853, b = 3.94&times;10<sup>&minus;5</sup>.</p>
+  </div>
+</section>
+
+<section id="r2" class="result">
+  <p class="rnum">Result 2 &middot; Exp A</p>
+  <h2>Attention is the only component that grows</h2>
+  <p class="ran"><b>What we ran.</b> Component-by-component replay at contexts from 256 to 32k on a real AIME thinking answer. Qwen3-8B on both GPUs, Nemotron-Nano-9B-v2 on the Ada; each point is 10&ndash;20 trials of about 2 s each.</p>
+  <figure><img src="figures/fig1_component_energy.png" alt="Component energy per decode step vs context length"></figure>
+  <p class="obs"><b>Key observation.</b> Attention goes from <b>25% to 67%</b> of a decode step between 256 and 32k tokens, while the MLP stays flat. The full step costs 2.2&times; more at 32k, and the other GPU shows the same pattern (32% &rarr; 63%).</p>
+  <figure><img src="figures/fig3_architecture_growth.png" alt="Per-token cost growth by architecture"></figure>
+  <p class="obs"><b>Architecture decides the slope.</b> Qwen3-8B (attention in all 36 layers) grows <b>+72%</b> from 256 to 32k tokens. Nemotron (4 attention layers, the rest fixed-state Mamba-2) grows <b>+6%</b> once its attention is fixed.</p>
+</section>
+
+<section id="r3" class="result">
+  <p class="rnum">Result 3</p>
+  <h2>Replay can be trusted, once the cache copy is gone</h2>
+  <p class="ran"><b>What we ran.</b> The same 32k-token Qwen3-8B answer measured by replay and by live teacher-forced decoding, first with Hugging Face's default KV cache and then with our in-place cache (RTX PRO 5000).</p>
+  <figure><img src="figures/fig2_replay_vs_live.png" alt="Replay vs live decoding energy"></figure>
+  <p class="obs"><b>Key observation.</b> With the default cache, replay overstated the cost by <b>30% at 32k</b>: the cache grows with <code>torch.cat</code>, which copies the whole cache (&asymp;4.7 GB) for every token. With an in-place cache, <b>replay matches live decoding within 1%</b> at every context.</p>
+</section>
+
+<section id="r4" class="result">
+  <p class="rnum">Result 4</p>
+  <h2>Same outputs, 39% less energy</h2>
+  <p class="ran"><b>What we ran.</b> Whole-answer energy of a 32,768-token decode on the RTX 6000 Ada under each fix, all in one queue on one GPU. Every variant produces the same logits as the baseline.</p>
+  <figure><img src="figures/fig4_optimizations.png" alt="Energy of a 32k decode under each optimization"></figure>
+  <p class="obs"><b>Key observation.</b> Two kinds of waste, two fixes, and the savings stack. The <b>in-place KV cache</b> removes the per-token cache copy (&minus;21%), and <b>CUDA graphs</b> remove the CPU launch gaps between hundreds of tiny kernels (&minus;21%). Together they cut <b>39%</b> for Qwen3-8B (311 &rarr; 189 kJ), and 35% for Nemotron on top of its attention fix. A kernel ablation confirms that FlashAttention, the default, is already the best attention kernel.</p>
+</section>
+
+<section id="r5" class="result">
+  <p class="rnum">Result 5 &middot; Exp B</p>
+  <h2>Wrong answers are expensive because they are long</h2>
+  <p class="ran"><b>What we ran.</b> 5 AIME questions with one right and one wrong sample each, plus 2 thinking-off answers, with every component measured at equal context (RTX PRO 5000), and the lengths of all 120 thinking answers.</p>
+  <figure><img src="figures/fig6_correct_vs_wrong.png" alt="Correct vs wrong answers: per-step cost and share of energy"></figure>
+  <p class="obs"><b>Key observation.</b> At equal context, correct and wrong answers cost the same per step (&minus;0.3% to +0.1%). Wrong answers make up 32% of answers but <b>55% of the energy</b>, only because they are longer. Energy depends on position in the answer, not on content.</p>
+</section>
+
+<section id="r6" class="result">
+  <p class="rnum">Result 6 &middot; Exp C</p>
+  <h2>Cutting thinking short: 16k is the sweet spot</h2>
+  <p class="ran"><b>What we ran.</b> Forced the end of thinking (<code>&lt;/think&gt;</code>) and let the model answer. <b>MATH:</b> 54 Qwen3-8B traces cut at 25/50/75% of each trace's own thinking (RTX PRO 5000). <b>AIME:</b> all 120 answers with fixed thinking caps from 2k to 16k tokens (RTX 6000 Ada).</p>
+  <figure><img src="figures/fig7_cut_thinking.png" alt="Accuracy and energy when cutting thinking short"></figure>
+  <p class="obs"><b>Key observation.</b> On easy MATH problems, keeping 25% of the thinking saves <b>65%</b> of the energy at 98% accuracy. On hard AIME problems, accuracy climbs until <b>16k tokens</b> and then stops, so a 16k cap keeps full accuracy and saves about a quarter of the energy.</p>
+
+  <div class="widget" id="capWidget">
+    <div class="widget-head">
+      <h3>Try it: set the AIME thinking cap</h3>
+      <p>Qwen3-8B, 120 AIME 2024+2025 answers, RTX 6000 Ada. Energy is per answer.</p>
+    </div>
+    <div class="controls">
+      <label>Thinking cap <input type="range" id="capSlider" min="0" max="5" step="1" value="4" list="capTicks"></label>
+      <span class="cap-val" id="capName">16k</span>
+    </div>
+    <div class="widget-body">
+      <svg id="capChart" viewBox="0 0 560 260" role="img" aria-label="Accuracy versus energy per answer for each thinking cap"></svg>
+      <dl class="readout">
+        <div><dt>Accuracy</dt><dd id="capAcc">&ndash;</dd></div>
+        <div><dt>Energy / answer</dt><dd id="capE">&ndash;</dd></div>
+        <div><dt>Saved vs full</dt><dd id="capSaved">&ndash;</dd></div>
+        <div><dt>Accuracy vs full</dt><dd id="capDelta">&ndash;</dd></div>
+      </dl>
+    </div>
+    <div class="table-wrap"><table class="compact">
+      <thead><tr><th>Cap</th><th>Off</th><th>2k</th><th>4k</th><th>8k</th><th>16k</th><th>Full</th></tr></thead>
+      <tbody>
+        <tr><td>Accuracy</td><td>25%</td><td>28%</td><td>41%</td><td>56%</td><td><b>68%</b></td><td>68%</td></tr>
+        <tr><td>Energy / answer</td><td>19 kJ</td><td>29 kJ</td><td>40 kJ</td><td>62 kJ</td><td><b>91 kJ</b></td><td>117 kJ</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="r7" class="result">
+  <p class="rnum">Result 7</p>
+  <h2>No adaptive stopping rule beats a fixed cap</h2>
+  <p class="ran"><b>What we ran.</b> Every 1,024 thinking tokens (and every 128, to match the papers) we appended <code>&lt;/think&gt;</code>, recorded the model's trial answer and its confidence, removed those tokens and let it continue: <b>10,242 trial answers</b> over 120 AIME answers. We then simulated <b>9 stopping rules</b>, pricing every token with its measured cost <i>c(L)</i>: our own confidence and give-up rules (token-based and energy-weighted, tuned leave-one-problem-out), a trained hidden-state probe, <b>DEER</b> (stop at confidence &ge; 0.95) and <b>Dynasor-CoT</b> (stop when consecutive trial answers agree).</p>
+  <figure><img src="figures/fig5_accuracy_vs_energy.png" alt="Accuracy vs energy of stopping rules on AIME"></figure>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Rule</th><th>Accuracy</th><th>Energy saved</th></tr></thead>
+    <tbody>
+      <tr><td>Full thinking</td><td>68%</td><td>&ndash;</td></tr>
+      <tr class="hl"><td><b>Fixed 16k cap</b></td><td><b>66%</b></td><td><b>29%</b></td></tr>
+      <tr><td>Best adaptive rule (give-up + confidence)</td><td>66%</td><td>18%</td></tr>
+      <tr><td>DEER, paper settings*</td><td>73% (vs 75% full)</td><td>4%</td></tr>
+      <tr><td>Dynasor-CoT, paper settings*</td><td>42% (vs 75% full)</td><td>66%</td></tr>
+      <tr><td>Ceiling: stop at first correct trial answer, else at once</td><td>72%</td><td><b>71%</b></td></tr>
+    </tbody>
+  </table></div>
+  <p class="foot">*On 60 answers, compared with full thinking on the same 60. With probes every 128 tokens: DEER 70% accuracy / 5% saved, Dynasor-CoT 7% / 96% saved. Cap accuracy here uses greedy trial answers, so it differs slightly from Result 6.</p>
+  <p class="obs"><b>Key observation.</b> DEER rarely fires, and when it does the model is often confidently wrong. Dynasor-CoT stops too early because early wrong guesses repeat. Weighting tokens by energy changes nothing. The 71% ceiling shows what is missing: an early signal that an answer is going to be wrong.</p>
+</section>
+
+<section id="r8" class="result">
+  <p class="rnum">Result 8</p>
+  <h2>The opposite extreme: deciding in one forward pass</h2>
+  <p class="ran"><b>What we ran.</b> A <b>JEV-style "System One" decision model</b> returns a probability for each option in a single forward pass, with no text generation and no growing KV cache. We ran component replay on <b>Laya</b> (<code>convaiinnovations/laya</code>), a 421M-parameter ModernBERT encoder (28 layers: 10 global attention, 18 sliding-window) with typed decision heads, on a 3-option question with 64&ndash;512-token prompts (RTX 6000 Ada).</p>
+  <figure><img src="figures/fig8_laya_decision_model.png" alt="Laya decision model: energy per decision and component split"></figure>
+  <p class="obs"><b>Key observation.</b> One decision costs <b>1.3&ndash;2.3 J</b>, about <b>10&sup3;&ndash;10&#8308;&times; less</b> than a generated Qwen3-8B answer (&asymp;6&ndash;36 kJ; the tasks differ, so this is an order of magnitude only). Attention is still the largest part (63&ndash;76% of a layer), but the GPU draws only 86&ndash;143 W of its 300 W: a one-pass decision is limited by kernel-launch overhead, not memory traffic.</p>
+</section>
+
+<section id="takeaways">
+  <h2>Key takeaways</h2>
+  <div class="cards">
+    <article><h3>Tokens dominate, but tokens are not equal</h3><p>Thinking's ~6&times; energy is almost all extra tokens. Within an answer, per-token cost grows as <i>c(L) &asymp; a + bL</i>, so a <i>T</i>-token answer costs <i>aT + bT&sup2;/2</i>, and the second half of a 32k answer costs more than the first.</p></article>
+    <article><h3>The growth is attention</h3><p>Qwen3-8B's attention goes from 25% to 67% of each step by 32k tokens. A hybrid with only a few attention layers (Nemotron) stays almost flat.</p></article>
+    <article><h3>16k thinking tokens is the sweet spot</h3><p>On AIME, accuracy stops improving after 16k tokens. A 16k cap keeps accuracy and saves about a quarter of the energy, more than any adaptive stopping rule we tested.</p></article>
+    <article><h3>Fix the software first</h3><p>An in-place KV cache and CUDA graphs cut a 32k answer's energy by 39% with identical outputs. In the default HF stack, more than a quarter of a late token's energy goes to copying the cache.</p></article>
+    <article><h3>Wrong answers are long, not costlier per token</h3><p>Energy can <em>price</em> thinking, but it carries no information about correctness, so it cannot decide when to stop.</p></article>
+    <article><h3>CLEAR works for long reasoning</h3><p>Component replay holds up to 32k tokens, but only once the cache copy is removed. Otherwise it overstates long-context cost by 30%.</p></article>
+    <article><h3>One pass is 10&sup3;&ndash;10&#8308;&times; cheaper</h3><p>A JEV-style decision model spends 1&ndash;2 J per decision and is bound by launch overhead, the opposite end of the spectrum from a 32k-token reasoning trace.</p></article>
+  </div>
+</section>
+
+<section id="limits">
+  <h2>Limitations and next steps</h2>
+  <ul class="plain">
+    <li><b>Scope:</b> batch size 1 in Hugging Face only. Batched serving or vLLM may shift attention's share and the savings; that is the natural next test.</li>
+    <li><b>GPU energy only:</b> no wall-power meter, so CPU and DRAM energy are not counted.</li>
+    <li><b>Sample size:</b> 120 AIME answers for Qwen3 and 15 for Nemotron, so accuracy differences under about 5 points are within noise.</li>
+    <li><b>Across cards:</b> joules compare only within one GPU; two cards of the same model differ by about 8&ndash;10%.</li>
+    <li><b>Decision models:</b> only Laya is measured so far. Larger JEV-style models (Kev, JEV-9B, Jeff 1.1) and a same-task comparison against Qwen3 are planned.</li>
+    <li><b>Next:</b> mixture-of-experts models, where routing could make energy depend on content; early give-up signals to close the gap between the cap's 29% and the 71% ceiling; power caps and clock limits.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2>References</h2>
+  <ul class="refs">
+    <li>Jain et al., <i>Dissecting Transformers: A CLEAR Perspective Towards Green AI</i>, <a href="https://arxiv.org/abs/2510.02810">arXiv:2510.02810</a></li>
+    <li>Jin, Wei, Brooks, <i>The Energy Cost of Reasoning</i>, <a href="https://arxiv.org/abs/2505.14733">arXiv:2505.14733</a></li>
+    <li>Yang et al., <i>DEER: Dynamic Early Exit in Reasoning Models</i>, <a href="https://arxiv.org/abs/2504.15895">arXiv:2504.15895</a></li>
+    <li>Fu et al., <i>Efficiently Serving LLM Reasoning Programs with Certaindex</i> (Dynasor-CoT), <a href="https://arxiv.org/abs/2412.20993">arXiv:2412.20993</a></li>
+    <li>Chung et al., <i>Zeus</i>, NSDI 2023 &middot; Qwen Team, <i>Qwen3</i> &middot; NVIDIA, <i>Nemotron-Nano-9B-v2</i></li>
+  </ul>
+</section>
+
+</main>
+</div>
+
+<footer>
+  <p>Joules per Thought &middot; Aaditya Bhatia, Virat Garg, Nidhish Jain &middot; Programming AI Accelerators, 2026</p>
+  <p><a href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing">Slides</a> &middot; <a href="https://drive.google.com/file/d/1WsoDkpxt9VzLdfynOpnOAg0PkJe0U79D/view?usp=sharing">Video</a> &middot; <a href="https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project">Code</a> &middot; <a href="https://github.com/ViratGarg2/Joules_per_thought">Blog source</a></p>
+</footer>
+
+<div class="tip" id="tip" role="tooltip"></div>
+<script src="assets/site.js"></script>
+</body>
+</html>
