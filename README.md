@@ -38,7 +38,7 @@ flowchart LR
     E --> F["Validate: parts ≈ full step,<br/>replay ≈ live decoding"]
 ```
 
-All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B**, **Nemotron-Nano-9B-v2**, and the decision model **Laya** (3.8). Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). Implementation details are in [Section 5](#5-implementation-details); the method and validity checks are summarised on *Method and experimental coverage* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B**, **Nemotron-Nano-9B-v2**, and the decision model **Laya** (3.8). Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). The method and validity checks are summarised on *Method and experimental coverage* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ---
 
@@ -83,7 +83,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Optimizations](figures/fig4_optimizations.png)
 
-**Key observation.** Two sources of waste, two fixes, and they stack. The **in-place KV cache** removes the per-token cache copy (−21%); **CUDA graphs** remove the CPU launch gaps between hundreds of tiny kernels (−21%). Together: **−39%** for Qwen3-8B (311 → 189 kJ), and −35% for Nemotron on top of its attention fix. A kernel ablation also confirms that FlashAttention, the default, is already the best kernel. Details: *Results (2/5)* and *(3/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView), and [Section 5](#5-implementation-details).
+**Key observation.** Two sources of waste, two fixes, and they stack. The **in-place KV cache** removes the per-token cache copy (−21%); **CUDA graphs** remove the CPU launch gaps between hundreds of tiny kernels (−21%). Together: **−39%** for Qwen3-8B (311 → 189 kJ), and −35% for Nemotron on top of its attention fix. A kernel ablation also confirms that FlashAttention, the default, is already the best kernel. Details: *Results (2/5)* and *(3/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ### 3.5 Do wrong answers cost more per token? (Exp B)
 
@@ -156,74 +156,7 @@ Instead of writing out its reasoning, a **JEV-style decision model** returns a p
 
 ---
 
-## 5. Implementation details
-
-**Component replay (CLEAR, with our changes)**
-
-The script is [`expa/run_decode_components.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/expa/run_decode_components.py). For each context *L* it:
-
-1. Prefills the first *L* tokens of a saved answer into a real KV cache (not measured).
-2. Runs decode step *L*+1 once with forward hooks. The hooks capture the exact inputs of each module in layer 18 (hidden states, rotary cos/sin, mask) and of the embedding, final norm and LM head.
-3. Calls each module *N* times between two energy reads, with *N* chosen so a trial lasts about 2 s, and repeats for *T* = 10–20 trials.
-
-Details that matter:
-
-- **Fixed context.** Attention gets a "frozen" cache that returns the *L* cached K/V plus the new token's K/V but stores nothing, so every replay sees exactly *L* tokens.
-- **Measurement fixes.** Two changes over the original CLEAR scripts: a `torch.cuda.synchronize()` before every counter read, so queued GPU work is counted, and replaying modules in their real order. On BERT these raised the share of the whole that the parts account for from 74–88% to 88–95%. On Qwen3-8B the parts add up to **93.5–99.6%** of the full step, and **97–101% with CUDA graphs**.
-- **One layer for all 36.** Layer 18 × 36 matches layers 0, 35 and all 36 cycled within 2.1%.
-
-**Energy meter**
-
-[`energy/meter.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/energy/meter.py) reads NVML's cumulative energy counter (`nvmlDeviceGetTotalEnergyConsumption`, in mJ) after a GPU sync.
-
-- **Every read** checks that no other process is on the GPU and logs temperature, clocks and power.
-- **Idle power** is measured for 30 s per run.
-- **Repro gate:** before each session we rerun earlier problems and require the result to stay within 5%.
-- **Cross-check:** NVML agrees with the independent Zeus meter within 0.04%.
-
-**Live decoding**
-
-[`expa/run_live_trace.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/expa/run_live_trace.py):
-
-- **Setup (not measured):** prefill the prompt, then run 32 warm-up steps and crop them back off the cache.
-- **Teacher-forced decoding:** one forward pass per token with `logits_to_keep=1`, each fed the next token of the saved answer. This is exactly the work of real generation minus sampling, and every run decodes identical text.
-- **Readings:** the energy counter is read, after a sync, every 512 tokens.
-- **Repeatable:** the same answer decoded twice agrees within 1%.
-
-**In-place KV cache**
-
-[`llm/inplace_cache.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/llm/inplace_cache.py) is a drop-in subclass of `DynamicCache`:
-
-- It allocates `[batch, kv_heads, max_len, head_dim]` once, copies only the new token into the next slot, and returns a view of the filled part.
-- Attention math, masks and GQA head-sharing are unchanged, and the logits match the default cache.
-- Rolling back a trial answer (`crop`) just moves the fill pointer.
-
-**CUDA graphs**
-
-[`energy/graphs.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/energy/graphs.py):
-
-- **Capture:** warm up on a side stream, then record one call into a `torch.cuda.CUDAGraph`.
-- **Replay:** `g.replay()` launches the same kernels on the same input addresses with a single launch.
-- **Requirements:** fixed shapes and buffers (the in-place cache provides them) and no host syncs inside the step. For Nemotron we moved its position bookkeeping from the GPU to the CPU to remove one sync per step.
-
-**Nemotron attention fix**
-
-NVIDIA's code expands K/V from 8 to 40 heads (`repeat_kv`) before attention. We call SDPA with `enable_gqa=True`, so FlashAttention reads the 8 shared heads directly, and we write the cache in place. All variants reproduce the original logits.
-
-**Trial answers and stopping rules**
-
-[`expc/run_probe_signals.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/expc/run_probe_signals.py):
-
-- **Probe:** at each checkpoint, append `</think> … The final answer is \boxed{`, greedily decode a short answer, and record per-token probabilities, entropy and the last hidden state.
-- **Roll back:** crop the cache back so the probe doesn't change the real reasoning.
-- **Simulation:** [`analysis/stop_rules_probes.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/analysis/stop_rules_probes.py) replays every rule offline.
-  - **Pricing:** thinking is priced with the measured cost curve *c(L)*, fitted on live decoding, and each probe with its own tokens.
-  - **Tuning:** our rules are tuned leave-one-problem-out.
-  - **Published rules:** [`analysis/paper_rules.py`](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project/blob/main/analysis/paper_rules.py) runs DEER and Dynasor-CoT with their published defaults.
-
----
-
-## 6. Limitations and next steps
+## 5. Limitations and next steps
 
 - **Scope:** batch 1 in Hugging Face only. Batched serving or vLLM may shift attention's share and the savings; testing that is the natural next step.
 - **GPU energy only:** no wall-power meter, so CPU and DRAM energy are not counted.
