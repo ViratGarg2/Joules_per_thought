@@ -78,7 +78,7 @@
 
 <section id="method">
   <h2>How we measure</h2>
-  <p>A single attention call takes 0.15&ndash;0.7 ms, but the GPU's energy counter updates only about every 100 ms. So we use <strong>CLEAR's replay method</strong>: rebuild a real KV cache at context length <i>L</i>, capture the exact input of each component, run that component <i>N</i> times between two energy-counter reads, and divide by <i>N</i>. We check the result against <strong>live decoding</strong>, where the same answer is fed token by token as in real generation and energy is read every 512 tokens.</p>
+  <p>A single attention call takes 0.15&ndash;0.7 ms, but the GPU's energy counter updates only about every 100 ms. So we use <strong>CLEAR's replay method</strong>: rebuild a real KV cache at context length <i>L</i>, capture the exact input of each component, run that component <i>N</i> times between two energy-counter reads, and divide by <i>N</i>. We check the result against <strong>live decoding</strong>, where the same answer is fed token by token as in real generation and energy is read every 512 tokens. <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Method and experimental coverage &rarr;</a></p>
   <ol class="flow">
     <li><b>Saved answer</b><span>a real reasoning trace</span></li>
     <li><b>Rebuild KV cache</b><span>for its first <i>L</i> tokens</span></li>
@@ -106,7 +106,7 @@
       <tr><td>AIME 24+25</td><td>25.0% &rarr; <b>67.5%</b></td><td>3,012 &rarr; 16,388 (5.4&times;)</td><td>20.9 &rarr; 128.7 kJ (<b>6.2&times;</b>)</td></tr>
     </tbody>
   </table></div>
-  <p class="obs"><b>Key observation.</b> The energy ratio is only slightly above the token ratio. Per-token cost still is not constant: each token re-reads a larger KV cache, so the median cost rises from <b>6.7 J to 9.4 J</b> across an answer.</p>
+  <p class="obs"><b>Key observation.</b> The energy ratio is only slightly above the token ratio. Per-token cost still is not constant: each token re-reads a larger KV cache, so the median cost rises from <b>6.7 J to 9.4 J</b> across an answer. <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Results (1/5) &rarr;</a></p>
 
   <div class="widget" id="costWidget">
     <div class="widget-head">
@@ -138,7 +138,7 @@
   <h2>Attention is the only component that grows</h2>
   <p class="ran"><b>What we ran.</b> Component-by-component replay at contexts from 256 to 32k on a real AIME thinking answer. Qwen3-8B on both GPUs, Nemotron-Nano-9B-v2 on the Ada; each point is 10&ndash;20 trials of about 2 s each.</p>
   <figure><img src="figures/fig1_component_energy.png" alt="Component energy per decode step vs context length"></figure>
-  <p class="obs"><b>Key observation.</b> Attention goes from <b>25% to 67%</b> of a decode step between 256 and 32k tokens, while the MLP stays flat. The full step costs 2.2&times; more at 32k, and the other GPU shows the same pattern (32% &rarr; 63%).</p>
+  <p class="obs"><b>Key observation.</b> Attention goes from <b>25% to 67%</b> of a decode step between 256 and 32k tokens, while the MLP stays flat. The full step costs 2.2&times; more at 32k, and the other GPU shows the same pattern (32% &rarr; 63%). <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Results (1/5) &rarr;</a></p>
   <figure><img src="figures/fig3_architecture_growth.png" alt="Per-token cost growth by architecture"></figure>
   <p class="obs"><b>Architecture decides the slope.</b> Qwen3-8B (attention in all 36 layers) grows <b>+72%</b> from 256 to 32k tokens. Nemotron (4 attention layers, the rest fixed-state Mamba-2) grows <b>+6%</b> once its attention is fixed.</p>
 </section>
@@ -148,7 +148,7 @@
   <h2>Replay can be trusted, once the cache copy is gone</h2>
   <p class="ran"><b>What we ran.</b> The same 32k-token Qwen3-8B answer measured by replay and by live teacher-forced decoding, first with Hugging Face's default KV cache and then with our in-place cache (RTX PRO 5000).</p>
   <figure><img src="figures/fig2_replay_vs_live.png" alt="Replay vs live decoding energy"></figure>
-  <p class="obs"><b>Key observation.</b> With the default cache, replay overstated the cost by <b>30% at 32k</b>: the cache grows with <code>torch.cat</code>, which copies the whole cache (&asymp;4.7 GB) for every token. With an in-place cache, <b>replay matches live decoding within 1%</b> at every context.</p>
+  <p class="obs"><b>Key observation.</b> With the default cache, replay overstated the cost by <b>30% at 32k</b>: the cache grows with <code>torch.cat</code>, which copies the whole cache (&asymp;4.7 GB) for every token. With an in-place cache, <b>replay matches live decoding within 1%</b> at every context. <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Results (3/5) &rarr;</a></p>
 </section>
 
 <section id="r4" class="result">
@@ -156,7 +156,7 @@
   <h2>Same outputs, 39% less energy</h2>
   <p class="ran"><b>What we ran.</b> Whole-answer energy of a 32,768-token decode on the RTX 6000 Ada under each fix, all in one queue on one GPU. Every variant produces the same logits as the baseline.</p>
   <figure><img src="figures/fig4_optimizations.png" alt="Energy of a 32k decode under each optimization"></figure>
-  <p class="obs"><b>Key observation.</b> Two kinds of waste, two fixes, and the savings stack. The <b>in-place KV cache</b> removes the per-token cache copy (&minus;21%), and <b>CUDA graphs</b> remove the CPU launch gaps between hundreds of tiny kernels (&minus;21%). Together they cut <b>39%</b> for Qwen3-8B (311 &rarr; 189 kJ), and 35% for Nemotron on top of its attention fix. A kernel ablation confirms that FlashAttention, the default, is already the best attention kernel.</p>
+  <p class="obs"><b>Key observation.</b> Two kinds of waste, two fixes, and the savings stack. The <b>in-place KV cache</b> removes the per-token cache copy (&minus;21%), and <b>CUDA graphs</b> remove the CPU launch gaps between hundreds of tiny kernels (&minus;21%). Together they cut <b>39%</b> for Qwen3-8B (311 &rarr; 189 kJ), and 35% for Nemotron on top of its attention fix. A kernel ablation confirms that FlashAttention, the default, is already the best attention kernel. <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Results (2/5) and (3/5) &rarr;</a></p>
 </section>
 
 <section id="r5" class="result">
@@ -164,7 +164,7 @@
   <h2>Wrong answers are expensive because they are long</h2>
   <p class="ran"><b>What we ran.</b> 5 AIME questions with one right and one wrong sample each, plus 2 thinking-off answers, with every component measured at equal context (RTX PRO 5000), and the lengths of all 120 thinking answers.</p>
   <figure><img src="figures/fig6_correct_vs_wrong.png" alt="Correct vs wrong answers: per-step cost and share of energy"></figure>
-  <p class="obs"><b>Key observation.</b> At equal context, correct and wrong answers cost the same per step (&minus;0.3% to +0.1%). Wrong answers make up 32% of answers but <b>55% of the energy</b>, only because they are longer. Energy depends on position in the answer, not on content.</p>
+  <p class="obs"><b>Key observation.</b> At equal context, correct and wrong answers cost the same per step (&minus;0.3% to +0.1%). Wrong answers make up 32% of answers but <b>55% of the energy</b>, only because they are longer. Energy depends on position in the answer, not on content. <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Results (1/5) &rarr;</a></p>
 </section>
 
 <section id="r6" class="result">
@@ -172,7 +172,7 @@
   <h2>Cutting thinking short: 16k is the sweet spot</h2>
   <p class="ran"><b>What we ran.</b> Forced the end of thinking (<code>&lt;/think&gt;</code>) and let the model answer. <b>MATH:</b> 54 Qwen3-8B traces cut at 25/50/75% of each trace's own thinking (RTX PRO 5000). <b>AIME:</b> all 120 answers with fixed thinking caps from 2k to 16k tokens (RTX 6000 Ada).</p>
   <figure><img src="figures/fig7_cut_thinking.png" alt="Accuracy and energy when cutting thinking short"></figure>
-  <p class="obs"><b>Key observation.</b> On easy MATH problems, keeping 25% of the thinking saves <b>65%</b> of the energy at 98% accuracy. On hard AIME problems, accuracy climbs until <b>16k tokens</b> and then stops, so a 16k cap keeps full accuracy and saves about a quarter of the energy.</p>
+  <p class="obs"><b>Key observation.</b> On easy MATH problems, keeping 25% of the thinking saves <b>65%</b> of the energy at 98% accuracy. On hard AIME problems, accuracy climbs until <b>16k tokens</b> and then stops, so a 16k cap keeps full accuracy and saves about a quarter of the energy. <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Results (4/5) &rarr;</a></p>
 
   <div class="widget" id="capWidget">
     <div class="widget-head">
@@ -219,7 +219,7 @@
     </tbody>
   </table></div>
   <p class="foot">*On 60 answers, compared with full thinking on the same 60. With probes every 128 tokens: DEER 70% accuracy / 5% saved, Dynasor-CoT 7% / 96% saved. Cap accuracy here uses greedy trial answers, so it differs slightly from Result 6.</p>
-  <p class="obs"><b>Key observation.</b> DEER rarely fires, and when it does the model is often confidently wrong. Dynasor-CoT stops too early because early wrong guesses repeat. Weighting tokens by energy changes nothing. The 71% ceiling shows what is missing: an early signal that an answer is going to be wrong.</p>
+  <p class="obs"><b>Key observation.</b> DEER rarely fires, and when it does the model is often confidently wrong. Dynasor-CoT stops too early because early wrong guesses repeat. Weighting tokens by energy changes nothing. The 71% ceiling shows what is missing: an early signal that an answer is going to be wrong. <a class="sref" href="https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing" target="_blank" rel="noopener">Slides: Results (5/5) &rarr;</a></p>
 </section>
 
 <section id="r8" class="result">

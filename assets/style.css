@@ -172,3 +172,6 @@ footer p { margin: 4px 0; }
 .jump { font: 500 15px var(--sans); color: var(--ink-2); margin: 0; }
 .jump a { font-weight: 600; text-decoration: none; border-bottom: 1px solid currentColor; }
 .jump + .stats { margin-top: 18px; }
+
+.sref { display: inline-block; font: 500 13px var(--sans); text-decoration: none; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 1px 10px; margin-left: 4px; white-space: nowrap; }
+.sref:hover { background: var(--accent); color: var(--paper); }
