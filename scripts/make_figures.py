@@ -1,4 +1,4 @@
-"""Figures for BLOG.md.
+"""Figures for the Joules per Thought blog (README.md).
 
 Numbers are copied from the result tables named next to each figure (results/tables/*.md); the accuracy-vs-energy
 curve (fig 5) is recomputed from the recorded probes with analysis/stop_rules_probes.py.
@@ -201,3 +201,111 @@ ax.legend(frameon=False, loc="lower right", fontsize=8.5)
 ax.set_title("AIME 2024+25, Qwen3-8B, 120 thinking answers: a plain cap beats adaptive stopping",
              fontsize=10, color=INK, loc="left")
 save(fig, "fig5_accuracy_vs_energy.png")
+
+
+# ---------------------------------------------------------------- 6. thinking on vs off: energy follows tokens
+# results/runs/B2b_aime (one card: RTX 6000 Ada, GPU 1 copy, 60 problems, thinking on and off)
+import json  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+AIME_RUN = ROOT / "results/runs/B2b_aime/20261117-000045_B2b_aime_gpu1_725358c0/measurements.jsonl"
+rows = [json.loads(line) for line in open(AIME_RUN)]
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.0))
+ax = axs[0]
+for mode, col, mk, lab in (("off", ORANGE, "o", "Thinking off"), ("on", BLUE, "o", "Thinking on")):
+    r = [x for x in rows if x["mode"] == mode]
+    ax.scatter([x["output_len"] / 1e3 for x in r], [(x["E_end_mJ"] - x["E_start_mJ"]) / 1e6 for x in r], s=26,
+               color=col, edgecolor="white", linewidth=0.8, label=lab, zorder=3)
+first = []  # measured J/token of each answer's first 1,024 tokens (prompt prefill included)
+for x in rows:
+    c = next(c for c in x["checkpoints"] if c["k"] == 1024) if x["output_len"] >= 1024 else None
+    if c:
+        first.append(c["E_mJ"] / 1024 / 1e3)
+a = float(np.median(first))
+T = np.linspace(0, 32768, 200)
+ax.plot(T / 1e3, a * T / 1e3, color=INK2, ls=":", lw=1.5,
+        label=f"If every token cost as much as the first 1k ({a:.1f} J)")
+style(ax, "Tokens generated per answer (thousands)", "Energy per answer (kJ)")
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+ax.set_title("(a) Energy per answer ≈ number of tokens", fontsize=9.5, color=INK, loc="left")
+
+ax = axs[1]
+by_pos = {}
+for x in rows:
+    ck = [c for c in x["checkpoints"] if c["k"] >= 1024]
+    for c0, c1 in zip(ck, ck[1:]):
+        by_pos.setdefault(c0["k"], []).append((c1["E_mJ"] - c0["E_mJ"]) / (c1["k"] - c0["k"]) / 1e3)
+pos = sorted(p for p, v in by_pos.items() if len(v) >= 8)
+med = [np.median(by_pos[p]) for p in pos]
+lo = [np.percentile(by_pos[p], 25) for p in pos]
+hi = [np.percentile(by_pos[p], 75) for p in pos]
+ax.fill_between([p / 1e3 for p in pos], lo, hi, color=BLUE, alpha=0.18, lw=0, label="middle 50% of answers")
+ax.plot([p / 1e3 for p in pos], med, color=BLUE, lw=2, label="median")
+ax.annotate(f"{med[0]:.1f} J", (pos[0] / 1e3, med[0]), textcoords="offset points", xytext=(6, -4), fontsize=8.5,
+            color=INK)
+ax.annotate(f"{med[-1]:.1f} J", (pos[-1] / 1e3, med[-1]), textcoords="offset points", xytext=(-30, 8), fontsize=8.5,
+            color=INK)
+style(ax, "Position in the answer (thousands of tokens)", "Energy per token (J)")
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+ax.set_title("(b) …but each later token costs a bit more", fontsize=9.5, color=INK, loc="left")
+save(fig, "fig0_tokens_vs_energy.png")
+
+# ---------------------------------------------------------------- 7. Exp B: correct vs wrong
+# (a) results/tables/P3_expb_pairs_pro5000.md section 2 (full step, mJ; mean ± std over traces), RTX PRO 5000
+Ls = ["1k", "4k", "8k", "16k"]
+cls = {"Correct (5)": ([5034.0, 5621.4, 6347.3, 7746.8], [17.8, 20.9, 31.1, 7.9], BLUE, -0.18),
+       "Wrong (5)": ([5032.1, 5622.3, 6331.0, 7750.7], [10.8, 13.5, 37.6, 19.4], ORANGE, 0.0),
+       "Thinking off (2)": ([5030.5, 5605.7, 6369.4, None], [7.7, 10.4, 49.5, None], AQUA, 0.18)}
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.9))
+ax = axs[0]
+for lab, (m, s, col, dx) in cls.items():
+    xs = [i + dx for i, v in enumerate(m) if v is not None]
+    ax.errorbar(xs, [v / 1e3 for v in m if v is not None], yerr=[v / 1e3 for v in s if v is not None], fmt="o",
+                color=col, ms=7, mec="white", mew=1.2, capsize=3, label=lab)
+ax.set_xticks(range(4), Ls)
+style(ax, "Context length L", "Energy of one decode step (J)")
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+ax.set_title("(a) Same context → same cost (difference ≤ 0.3%)", fontsize=9.5, color=INK, loc="left")
+# (b) thinking length of correct vs wrong answers, both AIME copies, thinking on
+ax = axs[1]
+allrows = []
+for f in (ROOT / "results/runs/B2b_aime").glob("*/measurements.jsonl"):
+    allrows += [json.loads(line) for line in open(f)]
+on = [x for x in allrows if x["mode"] == "on"]
+bins = np.arange(0, 33, 2)
+for ok, col, lab in ((True, BLUE, "Correct"), (False, ORANGE, "Wrong")):
+    ax.hist([x["output_len"] / 1e3 for x in on if x["correct"] == ok], bins=bins, color=col, alpha=0.75,
+            edgecolor="white", linewidth=1.5, label=f"{lab} ({sum(x['correct'] == ok for x in on)})")
+E = lambda xs: sum(x["E_end_mJ"] - x["E_start_mJ"] for x in xs)  # noqa: E731
+wrong = [x for x in on if not x["correct"]]
+ax.text(0.98, 0.97, f"Wrong answers: {len(wrong) / len(on):.0%} of answers,\n{E(wrong) / E(on):.0%} of the energy",
+        transform=ax.transAxes, ha="right", va="top", fontsize=8.5, color=INK)
+style(ax, "Tokens per answer (thousands)", "Answers")
+ax.legend(frameon=False, fontsize=8, loc="center right")
+ax.set_title("(b) Wrong answers are long", fontsize=9.5, color=INK, loc="left")
+save(fig, "fig6_correct_vs_wrong.png")
+
+# ---------------------------------------------------------------- 8. Exp C: cutting thinking short
+# (a) results/tables/C_pro5000.md (MATH, 54 traces, RTX PRO 5000); (b) results/tables/Caps_aime.md (copy 1 energy,
+# accuracy over both copies, RTX 6000 Ada)
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.0))
+math_pts = [("off", 2.483, 98.1), ("25%", 6.056, 98.1), ("50%", 9.698, 100), ("75%", 13.284, 100),
+            ("full", 17.088, 100)]
+aime_pts = [("off", 19.1, 25), ("2k", 29.1, 28), ("4k", 39.5, 41), ("8k", 62.2, 56), ("16k", 90.7, 68),
+            ("full", 117.0, 68)]
+for ax, pts, title, xl, yl in ((axs[0], math_pts, "(a) MATH: keep 25% of the thinking, lose almost nothing",
+                                "Energy per answer (kJ, RTX PRO 5000)", (90, 102)),
+                               (axs[1], aime_pts, "(b) AIME: caps hurt below 16k tokens",
+                                "Energy per answer (kJ, RTX 6000 Ada)", (15, 75))):
+    ax.plot([p[1] for p in pts[1:]], [p[2] for p in pts[1:]], color=BLUE, lw=2, marker="o", ms=7, mec="white",
+            mew=1.2, zorder=3, label="Thinking kept / capped")
+    ax.scatter(pts[0][1], pts[0][2], color=ORANGE, s=60, zorder=4, edgecolor="white", linewidth=1.2,
+               label="Thinking off")
+    for lab, kj, acc in pts:
+        ax.annotate(lab, (kj, acc), textcoords="offset points", xytext=(4, 7), fontsize=8.5, color=INK)
+    ax.set_ylim(*yl)
+    style(ax, xl, "Accuracy (%)")
+    ax.set_title(title, fontsize=9.5, color=INK, loc="left")
+    ax.legend(frameon=False, fontsize=8, loc="lower right")
+save(fig, "fig7_cut_thinking.png")
