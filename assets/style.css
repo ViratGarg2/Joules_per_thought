@@ -158,17 +158,11 @@ table.compact td:first-child, table.compact th:first-child { text-align: left; }
 .tip { position: fixed; pointer-events: none; z-index: 60; background: var(--ink); color: var(--paper); font: 12.5px/1.4 var(--sans); padding: 7px 10px; border-radius: 6px; opacity: 0; transition: opacity .1s; white-space: nowrap; }
 .tip.show { opacity: 1; }
 
-/* ---------- takeaways ---------- */
-.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.cards article { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 18px 18px 6px; counter-increment: card; }
-.cards { counter-reset: card; }
-.cards article h3::before { content: counter(card, decimal-leading-zero); display: block; font: 500 12px var(--mono); color: var(--accent); margin-bottom: 6px; }
-.cards article p { font-size: 15.5px; color: var(--ink-2); }
-.cards article:last-child:nth-child(odd) { grid-column: 1 / -1; }
-@media (max-width: 700px) { .cards { grid-template-columns: 1fr; } }
+/* ---------- lists ---------- */
 
 ul.plain { padding-left: 20px; }
 ul.plain li { margin-bottom: 8px; font-size: 16.5px; }
+ul.takeaways li { margin-bottom: 12px; }
 ul.refs { list-style: none; padding: 0; font-size: 15.5px; }
 ul.refs li { padding: 8px 0; border-bottom: 1px solid var(--rule); }
 

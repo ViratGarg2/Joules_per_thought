@@ -232,15 +232,15 @@
 
 <section id="takeaways">
   <h2>Key takeaways</h2>
-  <div class="cards">
-    <article><h3>Tokens dominate, but tokens are not equal</h3><p>Thinking's ~6&times; energy is almost all extra tokens. Within an answer, per-token cost grows as <i>c(L) &asymp; a + bL</i>, so a <i>T</i>-token answer costs <i>aT + bT&sup2;/2</i>, and the second half of a 32k answer costs more than the first.</p></article>
-    <article><h3>The growth is attention</h3><p>Qwen3-8B's attention goes from 25% to 67% of each step by 32k tokens. A hybrid with only a few attention layers (Nemotron) stays almost flat.</p></article>
-    <article><h3>16k thinking tokens is the sweet spot</h3><p>On AIME, accuracy stops improving after 16k tokens. A 16k cap keeps accuracy and saves about a quarter of the energy, more than any adaptive stopping rule we tested.</p></article>
-    <article><h3>Fix the software first</h3><p>An in-place KV cache and CUDA graphs cut a 32k answer's energy by 39% with identical outputs. In the default HF stack, more than a quarter of a late token's energy goes to copying the cache.</p></article>
-    <article><h3>Wrong answers are long, not costlier per token</h3><p>Energy can <em>price</em> thinking, but it carries no information about correctness, so it cannot decide when to stop.</p></article>
-    <article><h3>CLEAR works for long reasoning</h3><p>Component replay holds up to 32k tokens, but only once the cache copy is removed. Otherwise it overstates long-context cost by 30%.</p></article>
-    <article><h3>One pass is 10&sup3;&ndash;10&#8308;&times; cheaper</h3><p>A JEV-style decision model spends 1&ndash;2 J per decision and is bound by launch overhead, the opposite end of the spectrum from a 32k-token reasoning trace.</p></article>
-  </div>
+  <ul class="plain takeaways">
+    <li><b>Tokens dominate, but tokens are not equal.</b> Thinking's ~6&times; energy is almost all extra tokens. Within an answer, per-token cost grows as <i>c(L) &asymp; a + bL</i>, so a <i>T</i>-token answer costs <i>aT + bT&sup2;/2</i>, and the second half of a 32k answer costs more than the first.</li>
+    <li><b>The growth is attention.</b> Qwen3-8B's attention goes from 25% to 67% of each step by 32k tokens. A hybrid with only a few attention layers (Nemotron) stays almost flat.</li>
+    <li><b>16k thinking tokens is the sweet spot.</b> On AIME, accuracy stops improving after 16k tokens. A 16k cap keeps accuracy and saves about a quarter of the energy, more than any adaptive stopping rule we tested.</li>
+    <li><b>Fix the software first.</b> An in-place KV cache and CUDA graphs cut a 32k answer's energy by 39% with identical outputs. In the default HF stack, more than a quarter of a late token's energy goes to copying the cache.</li>
+    <li><b>Wrong answers are long, not costlier per token.</b> Energy can <em>price</em> thinking, but it carries no information about correctness, so it cannot decide when to stop.</li>
+    <li><b>CLEAR works for long reasoning.</b> Component replay holds up to 32k tokens, but only once the cache copy is removed. Otherwise it overstates long-context cost by 30%.</li>
+    <li><b>One pass is 10&sup3;&ndash;10&#8308;&times; cheaper.</b> A JEV-style decision model spends 1&ndash;2 J per decision and is bound by launch overhead, the opposite end of the spectrum from a 32k-token reasoning trace.</li>
+  </ul>
 </section>
 
 <section id="limits">
