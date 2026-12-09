@@ -2,7 +2,7 @@
 
 **Aaditya Bhatia · Virat Garg · Nidhish Jain** · *Programming AI Accelerators*, course project
 
-📽️ **Presentation video:** _link coming soon_ · 📑 **Slides:** _link coming soon_ · 💻 **Code:** [Energy-Benchmarking-for-Reasoning-Models-PAA-Project](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project)
+📽️ **Presentation video:** _link coming soon_ · 📑 **Slides:** [final evaluation deck (PDF)](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView) · 💻 **Code:** [Energy-Benchmarking-for-Reasoning-Models-PAA-Project](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project)
 
 > **In one line:** we measured the GPU energy of every part of a reasoning model at every point of a growing answer (up to 32k tokens). Reasoning energy is mostly the *number* of tokens, but each later token costs more because attention re-reads a growing KV cache. A 16k-token cap keeps accuracy on hard problems, and two software fixes cut a 32k-token answer's energy by 39% with identical outputs.
 
@@ -38,7 +38,7 @@ flowchart LR
     E --> F["Validate: parts ≈ full step,<br/>replay ≈ live decoding"]
 ```
 
-All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B**, **Nemotron-Nano-9B-v2**, and the decision model **Laya** (3.8). Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). Implementation details are in [Section 5](#5-implementation-details).
+All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B**, **Nemotron-Nano-9B-v2**, and the decision model **Laya** (3.8). Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). Implementation details are in [Section 5](#5-implementation-details); the method and validity checks are summarised on *Method and experimental coverage* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ---
 
@@ -55,7 +55,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 | MATH-200 | off → **on** | 90.0% → **98.5%** | 896 → 4,719 (5.3×) | 6.2 → 35.8 kJ (**5.7×**) |
 | AIME 24+25 | off → **on** | 25.0% → **67.5%** | 3,012 → 16,388 (5.4×) | 20.9 → 128.7 kJ (**6.2×**) |
 
-**Key observation.** Thinking costs about 6× the energy, and almost all of it is explained by token count: the energy ratio (5.7–6.2×) is only slightly above the token ratio (5.3–5.4×). In panel (a), energy per answer lies almost on a line through the origin. But the points bend upward: a 32k-token answer costs about 20% more than if every token cost as much as the first thousand. Panel (b) shows why: **in autoregressive generation, each token costs more than the one before.** The median cost rises from 6.7 J early in an answer to 9.4 J at 28k tokens. (The flat stretch from 4k to 11k is specific to this GPU's host: the GPU waits on the CPU to launch kernels, which hides the extra cache reads until the cache gets large. See 3.4.)
+**Key observation.** Thinking costs ~6× the energy, and almost all of that is **more tokens**: the energy ratio (5.7–6.2×) is only slightly above the token ratio (5.3–5.4×). But per-token cost is not constant. In autoregressive generation each token re-reads a larger KV cache, so the median cost rises from **6.7 J to 9.4 J** across an answer (b), and long answers bend above the constant-cost line (a). The flat stretch at 4k–11k is this GPU waiting on its CPU (3.4).
 
 ### 3.2 Where the energy goes as the answer grows (Exp A)
 
@@ -63,11 +63,11 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Component energy vs context](figures/fig1_component_energy.png)
 
-**Key observation.** **Attention is the only component whose cost grows.** Its share of a decode step rises from **25% at 256 tokens to 67% at 32k**, and the full step costs 2.2× more (4.9 → 10.9 J per token). The MLP stays flat at 2.8 J per token at every context, because it reads the same weights every step. The other GPU shows the same pattern (attention 32% → 63%), so the growth comes from the model, not the card.
+**Key observation.** **Attention is the only component that grows**: from **25% to 67%** of a decode step between 256 and 32k tokens, while the MLP stays flat. The full step costs 2.2× more at 32k, and the other GPU shows the same pattern (32% → 63%). See *Results (1/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ![Growth of per-token cost by architecture](figures/fig3_architecture_growth.png)
 
-**Key observation.** **How fast a token's cost grows is set by the number of attention layers, and by software.** Qwen3-8B has attention in all 36 layers: +72% per token from 256 to 32k in live decoding. Nemotron-Nano-9B-v2 has only 4 attention layers; the rest are Mamba-2 layers with a fixed-size state, so its growth is +44% with NVIDIA's code and just **+6%** once its attention is fixed (3.4). Removing a software cache copy also cuts Qwen3's growth from +72% to +27%.
+**Key observation.** How fast a token's cost grows depends on the number of attention layers, and on software. Qwen3-8B (attention in all 36 layers) grows **+72%** from 256 to 32k; Nemotron (only 4 attention layers, the rest fixed-state Mamba-2) grows **+6%** once its attention is fixed.
 
 ### 3.3 Can replay be trusted at long context? Replay vs live decoding
 
@@ -75,7 +75,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Replay vs live decoding](figures/fig2_replay_vs_live.png)
 
-**Key observation.** With the default cache, **replay overstated the cost by 30% at 32k**. We traced the gap to the cache itself. Hugging Face grows the KV cache with `torch.cat`, which **copies the entire cache, about 4.7 GB, for every new token**. Replay repeats that copy back to back and charges it about twice its real cost. With an in-place cache that writes each new token into a pre-allocated slot, **replay matches live decoding within 1% at every context**. The method holds for long reasoning once the copy is gone, and the copy turned out to be real waste in live decoding too.
+**Key observation.** With Hugging Face's default cache, replay overstated the cost by **30% at 32k**, because the cache is grown with `torch.cat`, which copies the whole cache (≈4.7 GB) for every token. With an in-place cache, **replay matches live decoding within 1%** at every context. See *Results (3/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ### 3.4 Software optimizations: same outputs, much less energy
 
@@ -83,14 +83,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Optimizations](figures/fig4_optimizations.png)
 
-**Key observation.** **Two sources of waste, two fixes, and they stack.**
-
-- **KV-cache copy → in-place cache: −21%.** This waste grows with the answer: 1% of a step at 256 tokens, 27% at 32k.
-- **CPU launch overhead → CUDA graphs: −21%.** At batch 1, a step is a few hundred tiny kernels launched one by one from Python. The GPU idles between them while still drawing power. Recording the step once and replaying it with one launch removes that idle time. It is worth 20–25% of every step at every context.
-- **Together: 311 → 189 kJ (−39%) for Qwen3-8B.**
-- **Nemotron:** fixing its attention, so it reads its 8 shared K/V heads directly instead of copying them to 40, and writing its cache in place gives −17% per answer. Removing per-step host syncs and adding CUDA graphs gives another −35% on top.
-
-We also forced each attention kernel in PyTorch. The default (FlashAttention) is already the best. Eager attention costs **+119%** at 32k and the reference "math" kernel **+330%**; the memory-efficient and cuDNN kernels can't run a GQA decode step at all. So attention's growth in 3.2 is real, not the result of a poor kernel choice.
+**Key observation.** Two sources of waste, two fixes, and they stack. The **in-place KV cache** removes the per-token cache copy (−21%); **CUDA graphs** remove the CPU launch gaps between hundreds of tiny kernels (−21%). Together: **−39%** for Qwen3-8B (311 → 189 kJ), and −35% for Nemotron on top of its attention fix. A kernel ablation also confirms that FlashAttention, the default, is already the best kernel. Details: *Results (2/5)* and *(3/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView), and [Section 5](#5-implementation-details).
 
 ### 3.5 Do wrong answers cost more per token? (Exp B)
 
@@ -98,7 +91,7 @@ We also forced each attention kernel in PyTorch. The default (FlashAttention) is
 
 ![Correct vs wrong answers](figures/fig6_correct_vs_wrong.png)
 
-**Key observation.** **Energy depends on the position in the answer, not on what is being written.** At the same context, correct, wrong and thinking-off answers cost the same per step, within −0.3% to +0.1%, which is measurement noise. Wrong answers are expensive only because they are **long**. They are 32% of the answers but use **55% of the energy**, and many run to the 32k limit. Even after accounting for position, the energy left over predicts correctness no better than chance (AUC 0.41–0.49).
+**Key observation.** At equal context, correct and wrong answers cost the same per step (within −0.3% to +0.1%). Wrong answers are expensive only because they are **long**: 32% of answers, **55% of the energy**. Energy depends on position in the answer, not on content. See *Results (1/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ### 3.6 Cutting thinking short (Exp C)
 
@@ -114,10 +107,7 @@ We also forced each attention kernel in PyTorch. The default (FlashAttention) is
 | Accuracy | 25% | 28% | 41% | 56% | **68%** | 68% |
 | Energy / answer | 19 kJ | 29 kJ | 40 kJ | 62 kJ | **91 kJ** | 117 kJ |
 
-**Key observation.** **The right amount of thinking depends on difficulty, and for hard problems 16k tokens is where returns stop.**
-
-- **MATH:** keeping only 25% of the thinking saves **65% of the energy** at 98% accuracy. Most of the reasoning on these problems is re-checking an answer the model already has.
-- **AIME:** deep cuts hurt. Accuracy climbs steadily up to 16k tokens and then stops improving. A **16k cap keeps full accuracy (68%)** and saves about a quarter of the energy. Tokens beyond 16k are the most expensive of all (3.1), and they are spent mostly on answers that end up wrong anyway (3.5).
+**Key observation.** On easy MATH problems, keeping 25% of the thinking saves **65%** of the energy at 98% accuracy. On hard AIME problems, accuracy keeps climbing until **16k tokens** and then stops: a 16k cap keeps full accuracy and saves about a quarter of the energy. The trade-off curve is on *Results (4/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ### 3.7 Can energy decide when to stop thinking?
 
@@ -140,31 +130,17 @@ We also forced each attention kernel in PyTorch. The default (FlashAttention) is
 
 <sub>*On 60 answers, compared with full thinking on the same 60. With probes every 128 tokens: DEER 70% accuracy / 5% saved, Dynasor-CoT 7% / 96% saved. Cap accuracy here uses greedy trial answers, so it differs slightly from the sampled answers in 3.6.</sub>
 
-**Key observation.** **No adaptive rule beats the fixed 16k cap.**
-
-- **DEER** rarely fires on hard problems. When it does, the model is often **confidently wrong**.
-- **Dynasor-CoT** stops far too early, because the model's early wrong guesses **repeat**.
-- **Weighting tokens by their energy changes nothing** (< 3 kJ, < 1 point). The cost per token rises only 1.76× over 32k tokens, so a joule budget is effectively a token budget.
-
-The ceiling shows 71% of the energy could be saved by a rule that recognised early that an answer will end up wrong. What's missing is that signal, not better energy accounting.
+**Key observation.** **No adaptive rule beats the fixed 16k cap.** DEER rarely fires, and when it does the model is often confidently wrong. Dynasor-CoT stops too early because early wrong guesses repeat. Weighting tokens by energy changes nothing. The 71% ceiling shows that what's missing is an early signal that an answer will be wrong. Rule definitions and settings: *Results (5/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
 
 ### 3.8 The opposite extreme: a JEV-style "System One" decision model
 
-Reasoning models decide by **writing** thousands of tokens. **JEV-style decision models** take the opposite approach. They read a state, a question and a list of options, and return a calibrated probability for each option in **a single forward pass**. There is no text generation and no growing KV cache: a pretrained backbone plus a small decision head over the option slots. Open examples include Kev, JEV-9B, Jeff 1.1 and **Laya**. We found no published energy measurement for any of them.
+Instead of writing out its reasoning, a **JEV-style decision model** returns a probability for each option in **a single forward pass**, with no text generation and no growing KV cache. We found no published energy measurement for this class of models.
 
-**What we ran:** component replay on **Laya** (`convaiinnovations/laya`), a 421M-parameter ModernBERT encoder (28 layers: 10 global attention, 18 sliding-window) with typed decision heads. We tested a 3-option question with prompts of 64–512 tokens on the RTX 6000 Ada, BF16, batch 1, 20 trials. We ran both CLEAR's original procedure and ours (warm-up + sync), and they agree.
+**What we ran:** component replay on **Laya** (`convaiinnovations/laya`), a 421M-parameter ModernBERT encoder (28 layers: 10 global attention, 18 sliding-window) with typed decision heads. 3-option question, prompts of 64–512 tokens, RTX 6000 Ada.
 
 ![Laya decision model](figures/fig8_laya_decision_model.png)
 
-**Key observation.** **A one-pass decision costs about 1.3–2.3 J**, roughly **10³–10⁴× less than a generated answer** from Qwen3-8B (≈6 kJ with thinking off, ≈36 kJ with thinking on, on MATH). The tasks differ, so treat this as an order of magnitude, not a matched comparison.
-
-Within the pass:
-
-- **Attention is again the largest part:** 63–76% of each layer's measured parts. The decision head is only about 6% of the model.
-- **The workload is the opposite of reasoning decode.** A decision takes ≈16 ms whatever the prompt length, and the GPU draws only **86–143 W against its 300 W limit**. The pass is so short that the GPU spends most of its time waiting for the CPU to launch kernels.
-- **Sliding-window layers cost the same as global ones**, because PyTorch's SDPA computes full attention and applies the window as a mask.
-
-So for decision models, the energy lever is the **software and launch overhead** (CUDA graphs, batching), not the KV cache.
+**Key observation.** One decision costs **1.3–2.3 J**, about **10³–10⁴× less** than a generated Qwen3-8B answer (≈6–36 kJ; different tasks, so an order of magnitude only). Attention is still the largest part (63–76% of a layer), but the GPU draws only 86–143 W of its 300 W: a one-pass decision is limited by kernel-launch overhead, not by memory traffic.
 
 ---
 
