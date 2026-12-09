@@ -2,7 +2,7 @@
 
 **Aaditya Bhatia · Virat Garg · Nidhish Jain** · *Programming AI Accelerators*, course project
 
-📽️ **Presentation video:** [watch on Google Drive](https://drive.google.com/file/d/1WsoDkpxt9VzLdfynOpnOAg0PkJe0U79D/view?usp=sharing) · 📑 **Slides:** [final evaluation deck (PDF)](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing) · 💻 **Code:** [Energy-Benchmarking-for-Reasoning-Models-PAA-Project](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project)
+**Presentation video:** [watch on Google Drive](https://drive.google.com/file/d/1WsoDkpxt9VzLdfynOpnOAg0PkJe0U79D/view?usp=sharing) · **Slides:** [final evaluation deck (PDF)](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing) · **Code:** [Energy-Benchmarking-for-Reasoning-Models-PAA-Project](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project)
 
 > **In one line:** we measured the GPU energy of every part of a reasoning model at every point of a growing answer (up to 32k tokens). Reasoning energy is mostly the *number* of tokens, but each later token costs more because attention re-reads a growing KV cache. A 16k-token cap keeps accuracy on hard problems, and two software fixes cut a 32k-token answer's energy by 39% with identical outputs.
 
