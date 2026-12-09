@@ -2,7 +2,7 @@
 
 **Aaditya Bhatia · Virat Garg · Nidhish Jain** · *Programming AI Accelerators*, course project
 
-📽️ **Presentation video:** _link coming soon_ · 📑 **Slides:** [final evaluation deck (PDF)](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView) · 💻 **Code:** [Energy-Benchmarking-for-Reasoning-Models-PAA-Project](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project)
+📽️ **Presentation video:** [watch on Google Drive](https://drive.google.com/file/d/1WsoDkpxt9VzLdfynOpnOAg0PkJe0U79D/view?usp=sharing) · 📑 **Slides:** [final evaluation deck (PDF)](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing) · 💻 **Code:** [Energy-Benchmarking-for-Reasoning-Models-PAA-Project](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project)
 
 > **In one line:** we measured the GPU energy of every part of a reasoning model at every point of a growing answer (up to 32k tokens). Reasoning energy is mostly the *number* of tokens, but each later token costs more because attention re-reads a growing KV cache. A 16k-token cap keeps accuracy on hard problems, and two software fixes cut a 32k-token answer's energy by 39% with identical outputs.
 
@@ -38,7 +38,7 @@ flowchart LR
     E --> F["Validate: parts ≈ full step,<br/>replay ≈ live decoding"]
 ```
 
-All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B**, **Nemotron-Nano-9B-v2**, and the decision model **Laya** (3.8). Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). The method and validity checks are summarised on *Method and experimental coverage* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B**, **Nemotron-Nano-9B-v2**, and the decision model **Laya** (3.8). Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). The method and validity checks are summarised on *Method and experimental coverage* in the [slides](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing).
 
 ---
 
@@ -63,7 +63,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Component energy vs context](figures/fig1_component_energy.png)
 
-**Key observation.** **Attention is the only component that grows**: from **25% to 67%** of a decode step between 256 and 32k tokens, while the MLP stays flat. The full step costs 2.2× more at 32k, and the other GPU shows the same pattern (32% → 63%). See *Results (1/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+**Key observation.** **Attention is the only component that grows**: from **25% to 67%** of a decode step between 256 and 32k tokens, while the MLP stays flat. The full step costs 2.2× more at 32k, and the other GPU shows the same pattern (32% → 63%). See *Results (1/5)* in the [slides](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing).
 
 ![Growth of per-token cost by architecture](figures/fig3_architecture_growth.png)
 
@@ -75,7 +75,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Replay vs live decoding](figures/fig2_replay_vs_live.png)
 
-**Key observation.** With Hugging Face's default cache, replay overstated the cost by **30% at 32k**, because the cache is grown with `torch.cat`, which copies the whole cache (≈4.7 GB) for every token. With an in-place cache, **replay matches live decoding within 1%** at every context. See *Results (3/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+**Key observation.** With Hugging Face's default cache, replay overstated the cost by **30% at 32k**, because the cache is grown with `torch.cat`, which copies the whole cache (≈4.7 GB) for every token. With an in-place cache, **replay matches live decoding within 1%** at every context. See *Results (3/5)* in the [slides](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing).
 
 ### 3.4 Software optimizations: same outputs, much less energy
 
@@ -83,7 +83,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Optimizations](figures/fig4_optimizations.png)
 
-**Key observation.** Two sources of waste, two fixes, and they stack. The **in-place KV cache** removes the per-token cache copy (−21%); **CUDA graphs** remove the CPU launch gaps between hundreds of tiny kernels (−21%). Together: **−39%** for Qwen3-8B (311 → 189 kJ), and −35% for Nemotron on top of its attention fix. A kernel ablation also confirms that FlashAttention, the default, is already the best kernel. Details: *Results (2/5)* and *(3/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+**Key observation.** Two sources of waste, two fixes, and they stack. The **in-place KV cache** removes the per-token cache copy (−21%); **CUDA graphs** remove the CPU launch gaps between hundreds of tiny kernels (−21%). Together: **−39%** for Qwen3-8B (311 → 189 kJ), and −35% for Nemotron on top of its attention fix. A kernel ablation also confirms that FlashAttention, the default, is already the best kernel. Details: *Results (2/5)* and *(3/5)* in the [slides](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing).
 
 ### 3.5 Do wrong answers cost more per token? (Exp B)
 
@@ -91,7 +91,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 ![Correct vs wrong answers](figures/fig6_correct_vs_wrong.png)
 
-**Key observation.** At equal context, correct and wrong answers cost the same per step (within −0.3% to +0.1%). Wrong answers are expensive only because they are **long**: 32% of answers, **55% of the energy**. Energy depends on position in the answer, not on content. See *Results (1/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+**Key observation.** At equal context, correct and wrong answers cost the same per step (within −0.3% to +0.1%). Wrong answers are expensive only because they are **long**: 32% of answers, **55% of the energy**. Energy depends on position in the answer, not on content. See *Results (1/5)* in the [slides](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing).
 
 ### 3.6 Cutting thinking short (Exp C)
 
@@ -107,7 +107,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 | Accuracy | 25% | 28% | 41% | 56% | **68%** | 68% |
 | Energy / answer | 19 kJ | 29 kJ | 40 kJ | 62 kJ | **91 kJ** | 117 kJ |
 
-**Key observation.** On easy MATH problems, keeping 25% of the thinking saves **65%** of the energy at 98% accuracy. On hard AIME problems, accuracy keeps climbing until **16k tokens** and then stops: a 16k cap keeps full accuracy and saves about a quarter of the energy. The trade-off curve is on *Results (4/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+**Key observation.** On easy MATH problems, keeping 25% of the thinking saves **65%** of the energy at 98% accuracy. On hard AIME problems, accuracy keeps climbing until **16k tokens** and then stops: a 16k cap keeps full accuracy and saves about a quarter of the energy. The trade-off curve is on *Results (4/5)* in the [slides](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing).
 
 ### 3.7 Can energy decide when to stop thinking?
 
@@ -130,7 +130,7 @@ All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA 
 
 <sub>*On 60 answers, compared with full thinking on the same 60. With probes every 128 tokens: DEER 70% accuracy / 5% saved, Dynasor-CoT 7% / 96% saved. Cap accuracy here uses greedy trial answers, so it differs slightly from the sampled answers in 3.6.</sub>
 
-**Key observation.** **No adaptive rule beats the fixed 16k cap.** DEER rarely fires, and when it does the model is often confidently wrong. Dynasor-CoT stops too early because early wrong guesses repeat. Weighting tokens by energy changes nothing. The 71% ceiling shows that what's missing is an early signal that an answer will be wrong. Rule definitions and settings: *Results (5/5)* in the [slides](https://iiithydresearch-my.sharepoint.com/personal/saket_vempaty_research_iiit_ac_in/Documents/Paa%20final%20eval%20slides/team02.pdf?CT=1796802088440&OR=ItemsView).
+**Key observation.** **No adaptive rule beats the fixed 16k cap.** DEER rarely fires, and when it does the model is often confidently wrong. Dynasor-CoT stops too early because early wrong guesses repeat. Weighting tokens by energy changes nothing. The 71% ceiling shows that what's missing is an early signal that an answer will be wrong. Rule definitions and settings: *Results (5/5)* in the [slides](https://drive.google.com/file/d/1jzry4bcr3srhvUit84Of9Ti691TVEo02/view?usp=sharing).
 
 ### 3.8 The opposite extreme: a JEV-style "System One" decision model
 
