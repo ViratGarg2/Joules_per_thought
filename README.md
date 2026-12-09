@@ -38,7 +38,7 @@ flowchart LR
     E --> F["Validate: parts ≈ full step,<br/>replay ≈ live decoding"]
 ```
 
-All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B** and **Nemotron-Nano-9B-v2**. Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). Implementation details are in [Section 5](#5-implementation-details).
+All runs use BF16, batch size 1 and Hugging Face `transformers`. GPUs: **NVIDIA RTX PRO 5000 Blackwell** and **RTX 6000 Ada** (both 48 GB, 300 W). Models: **Qwen3-8B**, **Nemotron-Nano-9B-v2**, and the decision model **Laya** (3.8). Data: **MATH-500** (a fixed 200-problem subset, 40 per level) and **AIME 2024+2025** (60 problems × 2 samples = 120 answers). Implementation details are in [Section 5](#5-implementation-details).
 
 ---
 
@@ -148,6 +148,24 @@ We also forced each attention kernel in PyTorch. The default (FlashAttention) is
 
 The ceiling shows 71% of the energy could be saved by a rule that recognised early that an answer will end up wrong. What's missing is that signal, not better energy accounting.
 
+### 3.8 The opposite extreme: a JEV-style "System One" decision model
+
+Reasoning models decide by **writing** thousands of tokens. **JEV-style decision models** take the opposite approach. They read a state, a question and a list of options, and return a calibrated probability for each option in **a single forward pass**. There is no text generation and no growing KV cache: a pretrained backbone plus a small decision head over the option slots. Open examples include Kev, JEV-9B, Jeff 1.1 and **Laya**. We found no published energy measurement for any of them.
+
+**What we ran:** component replay on **Laya** (`convaiinnovations/laya`), a 421M-parameter ModernBERT encoder (28 layers: 10 global attention, 18 sliding-window) with typed decision heads. We tested a 3-option question with prompts of 64–512 tokens on the RTX 6000 Ada, BF16, batch 1, 20 trials. We ran both CLEAR's original procedure and ours (warm-up + sync), and they agree.
+
+![Laya decision model](figures/fig8_laya_decision_model.png)
+
+**Key observation.** **A one-pass decision costs about 1.3–2.3 J**, roughly **10³–10⁴× less than a generated answer** from Qwen3-8B (≈6 kJ with thinking off, ≈36 kJ with thinking on, on MATH). The tasks differ, so treat this as an order of magnitude, not a matched comparison.
+
+Within the pass:
+
+- **Attention is again the largest part:** 63–76% of each layer's measured parts. The decision head is only about 6% of the model.
+- **The workload is the opposite of reasoning decode.** A decision takes ≈16 ms whatever the prompt length, and the GPU draws only **86–143 W against its 300 W limit**. The pass is so short that the GPU spends most of its time waiting for the CPU to launch kernels.
+- **Sliding-window layers cost the same as global ones**, because PyTorch's SDPA computes full attention and applies the window as a mask.
+
+So for decision models, the energy lever is the **software and launch overhead** (CUDA graphs, batching), not the KV cache.
+
 ---
 
 ## 4. Key takeaways
@@ -158,6 +176,7 @@ The ceiling shows 71% of the energy could be saved by a rule that recognised ear
 4. **Fix the software before blaming the model.** An in-place KV cache and CUDA graphs cut a 32k-token answer's energy by **39%** with identical outputs. In the default Hugging Face stack, more than a quarter of a late token's energy goes to copying the cache.
 5. **Wrong answers are expensive because they are long**, not because each token costs more. Energy can *price* thinking, but it carries no information about whether the answer is right, so it can't decide when to stop.
 6. **Component replay (CLEAR) works for long reasoning**, but only once the cache copy is removed. Otherwise it overstates long-context cost by 30%.
+7. **Deciding in one pass is 10³–10⁴× cheaper than reasoning in text.** A JEV-style decision model (Laya) spends 1–2 J per decision. Its cost is launch overhead, not memory traffic, which makes it the opposite end of the spectrum from a 32k-token reasoning trace.
 
 ---
 
@@ -234,28 +253,11 @@ NVIDIA's code expands K/V from 8 to 40 heads (`repeat_kv`) before attention. We 
 - **GPU energy only:** no wall-power meter, so CPU and DRAM energy are not counted.
 - **Sample size:** 120 AIME answers for Qwen3 and 15 for Nemotron, so accuracy differences under about 5 points are within noise.
 - **Comparisons across cards:** joules compare only within one GPU; two cards of the same model differ by about 8–10%.
+- **Decision models:** only Laya is measured so far, with short prompts. The larger JEV-style models (Kev, JEV-9B, Jeff 1.1) and a same-task comparison against Qwen3 generating its answer are planned.
 - **Next steps:**
   - mixture-of-experts models, where routing could make energy depend on content;
   - early "give-up" signals, to close the gap between the 29% the cap saves and the 71% ceiling;
   - power caps and clock limits.
-
-## 7. Code
-
-Everything, including raw per-measurement JSONL logs, lives in the [main repository](https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project). Every table there is rebuilt from the raw logs by scripts in `analysis/`. The figures in this post come from [`scripts/make_figures.py`](scripts/make_figures.py), run from a checkout of the main repo; most numbers in it are copied from the repo's result tables.
-
-```bash
-git clone https://github.com/Nidhishj/Energy-Benchmarking-for-Reasoning-Models-PAA-Project.git
-cd Energy-Benchmarking-for-Reasoning-Models-PAA-Project
-pip install -r requirements.txt                      # requirements-cu128.txt for CUDA 12.8 / Blackwell
-
-python b2/run_b2b.py --modes off on                  # 3.1 thinking on vs off
-python expa/run_decode_components.py --source results/runs/B2b_aime/<run_id> \
-    --problem aime2025/I-11 --contexts 256 1024 4096 8192 16384 32768   # 3.2 components vs context
-python expa/run_live_trace.py --source results/runs/B2b_aime/<run_id> \
-    --problem aime2025/I-11 --trial 0 --cache inplace  # 3.3 live decoding (or --cache dynamic)
-python expc/run_expc.py --source results/runs/B2b/<run_id>        # 3.6 cut thinking short (MATH)
-python expc/run_caps.py --source results/runs/B2b_aime/<run_id>   # 3.6 thinking caps (AIME)
-```
 
 ## References
 

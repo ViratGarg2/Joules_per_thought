@@ -309,3 +309,46 @@ for ax, pts, title, xl, yl in ((axs[0], math_pts, "(a) MATH: keep 25% of the thi
     ax.set_title(title, fontsize=9.5, color=INK, loc="left")
     ax.legend(frameon=False, fontsize=8, loc="lower right")
 save(fig, "fig7_cut_thinking.png")
+
+
+# ---------------------------------------------------------------- 9. a JEV-style decision model: Laya
+# results/tables/Laya_english.md, "ours" run (RTX 6000 Ada, BF16, batch 1, 3-option question). Whole-model parts =
+# 10 global layers (layer 6) + 18 sliding-window layers (layer 5).
+toks = ["64", "128", "256", "512"]
+L5a, L6a = [24.845, 27.878, 29.909, 38.643], [26.403, 27.517, 29.484, 38.644]
+L5m, L6m = [6.248, 11.681, 15.317, 19.242], [6.344, 11.337, 15.359, 18.902]
+head = [82.693, 86.597, 98.413, 132.312]
+fullm = [1339.917, 1463.177, 1732.006, 2318.156]
+watts = [86, 94, 107, 143]
+att = [(10 * b + 18 * a) / 1e3 for a, b in zip(L5a, L6a)]
+mlp9 = [(10 * b + 18 * a) / 1e3 for a, b in zip(L5m, L6m)]
+hd = [h / 1e3 for h in head]
+oth = [f / 1e3 - a - m - h for f, a, m, h in zip(fullm, att, mlp9, hd)]
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.0))
+ax = axs[0]
+xi = range(4)
+kw = dict(width=0.6, edgecolor="white", linewidth=2)
+ax.bar(xi, mlp9, color=AQUA, label="MLP (28 layers)", **kw)
+ax.bar(xi, att, bottom=mlp9, color=BLUE, label="Attention (28 layers)", **kw)
+b2_ = [m + a for m, a in zip(mlp9, att)]
+ax.bar(xi, hd, bottom=b2_, color=ORANGE, label="Decision head", **kw)
+ax.bar(xi, oth, bottom=[b + h for b, h in zip(b2_, hd)], color=GRAY, label="Embedding, norms, glue", **kw)
+for i in xi:
+    ax.text(i, fullm[i] / 1e3 + 0.04, f"{fullm[i] / 1e3:.2f} J", ha="center", va="bottom", fontsize=8.5, color=INK)
+ax.set_xticks(list(xi), toks)
+ax.set_ylim(0, 2.8)
+style(ax, "Prompt length (tokens)", "Energy per decision (J)")
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+ax.set_title("(a) One decision costs about 1–2 J", fontsize=9.5, color=INK, loc="left")
+ax = axs[1]
+ax.bar(xi, watts, color=BLUE, width=0.6, edgecolor="white", linewidth=2)
+for i in xi:
+    ax.text(i, watts[i] + 4, f"{watts[i]} W", ha="center", fontsize=8.5, color=INK)
+ax.axhline(300, color=INK2, ls="--", lw=1.2)
+ax.text(3.3, 306, "300 W board limit", ha="right", fontsize=8.5, color=INK2)
+ax.axhline(297, color=BLUE, ls=":", lw=0)
+ax.set_xticks(list(xi), toks)
+ax.set_ylim(0, 330)
+style(ax, "Prompt length (tokens)", "Average GPU power during a decision (W)")
+ax.set_title("(b) …and the GPU is mostly waiting (≈16 ms, launch-bound)", fontsize=9.5, color=INK, loc="left")
+save(fig, "fig8_laya_decision_model.png")
